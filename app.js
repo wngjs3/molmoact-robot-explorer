@@ -129,7 +129,7 @@ async function parquetFile(path) {
 const fill = (tpl, vars) => tpl.replace(/\{(\w+)(?::0?(\d+)d)?\}/g, (_, k, w) => w ? String(vars[k]).padStart(+w, '0') : vars[k]);
 
 // ---------- dataset model: tasks come from each episode's task string ----------
-const state = { tasks: null, fps: 30, sort: ls.get('molmo-sort') || 'hours', epSort: ls.get('molmo-ep-sort') || 'index' };
+const state = { tasks: null, fps: 30, view: ls.get('molmo-view') || 'grid', sort: ls.get('molmo-sort') || 'hours', epSort: ls.get('molmo-ep-sort') || 'index' };
 let infoP = null, episodesP = null, notesP = null;
 const loadInfo = () => infoP ??= cachedText('info', WEEK, async () => (await hf(`${HF}/resolve/main/meta/info.json`)).text())
   .then(t => { const i = JSON.parse(t); state.fps = i.fps; return i; })
@@ -253,6 +253,37 @@ function pump() {
 const lazyThumb = (el, fn) => { el._thumb = fn; observer.observe(el); };
 
 // ---------- overview ----------
+
+// List view: one row per task, same columns everywhere; rows are reused so thumbnails survive redraws.
+const LIST_COLS = [['', null], ['task', 'name'], ['episodes', 'episodes'], ['hours', 'hours'], ['sec / ep', 'avg']];
+function drawTable(box, rows, cells, cover, href) {
+  let tbody = box.querySelector('tbody');
+  if (!tbody) {
+    box.innerHTML = `<table><thead><tr>${LIST_COLS.map(([l, k]) => `<th${k ? ` data-sort="${k}"` : ''}>${l}</th>`).join('')}</tr></thead><tbody></tbody></table>`;
+    tbody = box.querySelector('tbody');
+    box.querySelectorAll('th[data-sort]').forEach(h => h.onclick = () => { $('sort').value = h.dataset.sort; $('sort').onchange(); });
+  }
+  box.querySelectorAll('th[data-sort]').forEach(h => h.classList.toggle('on', h.dataset.sort === state.sort));
+  const old = new Map([...tbody.children].map(tr => [tr.dataset.task, tr]));
+  tbody.innerHTML = '';
+  for (const t of rows) {
+    let tr = old.get(t.name);
+    if (!tr) {
+      tr = document.createElement('tr');
+      tr.dataset.task = t.name;
+      tr.innerHTML = '<td class="thumb"><img alt=""></td><td></td><td></td><td></td><td></td>';
+      tr.onclick = () => { location.hash = href(t); };
+      lazyThumb(tr.querySelector('.thumb'), cover(t));
+    }
+    cells(t).forEach((v, i) => { tr.children[i + 1].innerHTML = v; });
+    tbody.appendChild(tr);
+  }
+}
+function setBoxMode(box) {
+  const mode = state.view === 'table' ? 'table' : 'grid';
+  if (box.className !== mode) { box.className = mode; box.innerHTML = ''; }
+  return mode === 'table';
+}
 const msg = t => { $('message').textContent = t || ''; };
 const SORTS = {
   hours: [t => t.hours, -1], episodes: [t => t.episodes, -1],
@@ -289,6 +320,16 @@ function drawOverview(tasks) {
     .sort((a, b) => { const x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : 0) * dir; });
   const maxH = Math.max(1e-9, ...rows.map(t => t.hours));
   const box = $('tasks');
+  const cover = t => async () => {
+    const info = await loadInfo();
+    const r = videoRef(info, t.eps[0], cameras(info)[0]);
+    return { path: r.path, t: r.from + Math.min(1, (r.to - r.from) / 2) };
+  };
+  if (setBoxMode(box)) {
+    drawTable(box, rows, t => [esc(t.name || '(no task)'), fmt(t.episodes), t.hours.toFixed(1), (t.hours * 3600 / t.episodes).toFixed(0)],
+      cover, t => `#/${encodeURIComponent(t.name)}`);
+    return msg(rows.length ? '' : '—');
+  }
   const old = new Map([...box.children].map(el => [el.dataset.task, el]));
   box.innerHTML = '';
   rows.forEach((t, i) => {
@@ -299,11 +340,7 @@ function drawOverview(tasks) {
       el.dataset.task = t.name;
       el.href = `#/${encodeURIComponent(t.name)}`;
       el.innerHTML = `<div class="cover"><img alt=""><span class="rank"></span><h3>${esc(t.name || '(no task)')}</h3></div><div class="info"><p class="nums"></p><i class="bar"></i></div>`;
-      lazyThumb(el.querySelector('.cover'), async () => {
-        const info = await loadInfo();
-        const r = videoRef(info, t.eps[0], cameras(info)[0]);
-        return { path: r.path, t: r.from + Math.min(1, (r.to - r.from) / 2) };
-      });
+      lazyThumb(el.querySelector('.cover'), cover(t));
     }
     el.querySelector('.rank').textContent = i + 1;
     el.querySelector('.nums').innerHTML = `<b>${fmt(t.episodes)}</b> ep · <b>${t.hours.toFixed(1)}</b> h · ${(t.hours * 3600 / t.episodes).toFixed(0)} s/ep`;
@@ -616,6 +653,7 @@ $('pv-close').onclick = () => $('player').close();
 async function route() {
   const task = decodeURIComponent(location.hash.replace(/^#\/?/, ''));
   route.current = task ? 'task' : 'overview';
+  $('view-toggle').classList.toggle('hidden', !!task);
   $('overview').classList.toggle('hidden', !!task);
   $('task').classList.toggle('hidden', !task);
   try {
@@ -658,6 +696,11 @@ $('logout').onclick = async () => {
   location.reload();
 };
 
+$('view-toggle').onclick = () => {
+  state.view = state.view === 'table' ? 'grid' : 'table';
+  ls.set('molmo-view', state.view);
+  if (state.tasks) drawOverview(state.tasks);
+};
 $('sort').onchange = () => {
   if (route.current === 'task') { state.epSort = $('sort').value; ls.set('molmo-ep-sort', state.epSort); resetGrid(); }
   else { state.sort = $('sort').value; ls.set('molmo-sort', state.sort); drawOverview(state.tasks); }
