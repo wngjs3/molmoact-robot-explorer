@@ -129,7 +129,7 @@ async function parquetFile(path) {
 const fill = (tpl, vars) => tpl.replace(/\{(\w+)(?::0?(\d+)d)?\}/g, (_, k, w) => w ? String(vars[k]).padStart(+w, '0') : vars[k]);
 
 // ---------- dataset model: tasks come from each episode's task string ----------
-const state = { tasks: null, fps: 30, view: ls.get('molmo-view') || 'grid', sort: ls.get('molmo-sort') || 'hours', epSort: ls.get('molmo-ep-sort') || 'index' };
+const state = { tasks: null, fps: 30, view: ls.get('molmo-view') || 'table', sort: ls.get('molmo-sort') || 'hours', epSort: ls.get('molmo-ep-sort') || 'index' };
 let infoP = null, episodesP = null, notesP = null;
 const loadInfo = () => infoP ??= cachedText('info', WEEK, async () => (await hf(`${HF}/resolve/main/meta/info.json`)).text())
   .then(t => { const i = JSON.parse(t); state.fps = i.fps; return i; })
